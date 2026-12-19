@@ -1,0 +1,70 @@
+@mixin forum-editor-table {
+  .tableWrapper {
+    max-width: 100%;
+    margin: 22px 0 14px;
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+
+    @for $w from 40 through 99 {
+      &[data-table-width='#{$w}'] {
+        width: #{$w * 1%};
+      }
+    }
+  }
+
+  th,
+  td {
+    position: relative;
+    padding: 7px 10px;
+    border: 1px solid var(--ds-border-default);
+    vertical-align: top;
+    text-align: left;
+    font-weight: inherit;
+    overflow-wrap: anywhere;
+
+    > p {
+      margin: 0;
+    }
+
+    &[data-cell-align='center'] {
+      text-align: center;
+    }
+
+    &[data-cell-align='right'] {
+      text-align: right;
+    }
+
+    &[data-cell-valign='middle'] {
+      vertical-align: middle;
+    }
+
+    &[data-cell-valign='bottom'] {
+      vertical-align: bottom;
+    }
+  }
+
+  tbody > tr:first-child > :is(th, td) {
+    background: var(--ds-bg-panel);
+    font-weight: 600;
+  }
+
+  // 自定义单元格背景色优先级高于默认表头灰底，确保首行与数据行均可自由换色。
+  tbody > tr > :is(th, td)[data-cell-bg] {
+    background: var(--forum-table-bg);
+  }
+
+  .selectedCell::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--ds-active-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-brand) 38%, transparent);
+    pointer-events: none;
+  }
+}

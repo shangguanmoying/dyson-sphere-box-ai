@@ -1,0 +1,213 @@
+@use 'sass:list';
+
+// =============== 冻结字族与共享正文样式 ===============
+// 说明：编辑画布、实时预览、阅读正文与工具栏样本复用相同字族和日夜色板。
+@font-face {
+  font-family: 'DSBoxOrbitron';
+  src: url('/fonts/forum/orbitron-500-700.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2027;
+}
+@font-face {
+  font-family: 'DSBoxHuangYou';
+  src: url('/fonts/forum/zcool-huangyou.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DSBoxSmileySans';
+  src: url('/fonts/forum/smiley-sans-oblique.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DSBoxChakraPetch';
+  src: url('/fonts/forum/chakra-petch-500.woff2') format('woff2');
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2027;
+}
+@font-face {
+  font-family: 'DSBoxChakraPetch';
+  src: url('/fonts/forum/chakra-petch-700.woff2') format('woff2');
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2027;
+}
+@font-face {
+  font-family: 'DSBoxFusionPixel';
+  src: url('/fonts/forum/fusion-pixel-12px-zh-hans.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+$forum-colors: (
+  'gray': (#536175, #94a3b8), 'red': (#c42121, #f87171), 'orange': (#c2410c, #fb923c),
+  'amber': (#9a430a, #fbbf24), 'green': (#126734, #4ade80), 'teal': (#0d6a61, #2dd4bf),
+  'blue': (#1d55c8, #60a5fa), 'purple': (#6826d5, #c084fc), 'pink': (#a91b59, #f472b6),
+);
+$forum-gradients: (
+  'aurora': (linear-gradient(90deg, #03638e, #1d55c8, #4338ca), linear-gradient(90deg, #38bdf8, #60a5fa, #818cf8)),
+  'sunset': (linear-gradient(90deg, #c2410c, #be123c), linear-gradient(90deg, #fbbf24, #fb7185)),
+  'nebula': (linear-gradient(90deg, #6826d5, #a91b59), linear-gradient(90deg, #c084fc, #f472b6)),
+  'emerald': (linear-gradient(90deg, #0d6a61, #126734), linear-gradient(90deg, #2dd4bf, #4ade80)),
+  'gold': (linear-gradient(90deg, #92400e, #9a430a, #c2410c), linear-gradient(90deg, #fde047, #fbbf24, #fb923c)),
+  'prism': (linear-gradient(90deg, #1d55c8, #7122b6, #a91b59), linear-gradient(90deg, #38bdf8, #c084fc, #f472b6)),
+);
+$forum-backgrounds: (
+  'gray': (rgba(100, 116, 139, 0.14), rgba(148, 163, 184, 0.22)),
+  'red': (rgba(220, 38, 38, 0.13), rgba(248, 113, 113, 0.22)),
+  'orange': (rgba(234, 88, 12, 0.14), rgba(251, 146, 60, 0.22)),
+  'amber': (rgba(245, 158, 11, 0.20), rgba(251, 191, 36, 0.22)),
+  'green': (rgba(22, 163, 74, 0.14), rgba(74, 222, 128, 0.20)),
+  'teal': (rgba(13, 148, 136, 0.14), rgba(45, 212, 191, 0.20)),
+  'blue': (rgba(37, 99, 235, 0.13), rgba(96, 165, 250, 0.22)),
+  'purple': (rgba(124, 58, 237, 0.13), rgba(192, 132, 252, 0.22)),
+);
+
+@mixin forum-theme-palette($theme) {
+  @each $name, $values in $forum-colors {
+    [data-forum-color='#{$name}'] { --forum-text-color: #{list.nth($values, $theme)}; }
+  }
+  @each $name, $values in $forum-gradients {
+    [data-forum-gradient='#{$name}'] { --forum-text-gradient: #{list.nth($values, $theme)}; }
+  }
+  @each $name, $values in $forum-backgrounds {
+    [data-forum-bg='#{$name}'],
+    [data-cell-bg='#{$name}'] {
+      --forum-text-bg: #{list.nth($values, $theme)};
+      --forum-table-bg: #{list.nth($values, $theme)};
+    }
+  }
+}
+
+html { @include forum-theme-palette(1); }
+html[data-theme='dark'] { @include forum-theme-palette(2); }
+
+.forum-text-style {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+
+  &[data-forum-bg] {
+    background-color: var(--forum-text-bg);
+    border-radius: 3px;
+    padding: 0 0.08em;
+  }
+
+  &[data-forum-color] {
+    color: var(--forum-text-color);
+  }
+}
+
+.forum-text-style-gradient {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+:is(.forum-text-style, .forum-text-style-gradient)[data-forum-gradient] {
+  background-image: var(--forum-text-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+
+  :is(code, .forum-mention, .forum-emoji, .forum-mention-node, .forum-editor-emoji) {
+    -webkit-text-fill-color: initial;
+  }
+
+  [data-forum-color] {
+    background-image: none;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+  }
+
+  // 当嵌套的外层纯色覆盖已发生时，真正的渐变子层仍使用独立剪裁。
+  [data-forum-gradient] {
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+
+[data-forum-font='serif'] {
+  font-family: 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+}
+
+[data-forum-font='kai'] {
+  font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'BiauKai', serif;
+}
+
+[data-forum-font='fangsong'] {
+  font-family: 'STFangsong', 'FangSong', 'FangSong_GB2312', Georgia, serif;
+}
+
+[data-forum-font='rounded'] {
+  font-family: 'YouYuan', 'STYuanti', 'Hiragino Maru Gothic ProN', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+}
+
+[data-forum-font='mono'] {
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', ui-monospace, 'Microsoft YaHei UI', monospace;
+}
+
+[data-forum-font='scifi'] {
+  font-family: 'DSBoxOrbitron', 'DSBoxHuangYou', 'Microsoft YaHei UI', sans-serif;
+  letter-spacing: 0.04em;
+}
+
+[data-forum-font='cyber'] {
+  font-family: 'DSBoxSmileySans', 'Microsoft YaHei UI', sans-serif;
+  letter-spacing: 0.03em;
+}
+
+[data-forum-font='mecha'] {
+  font-family: 'DSBoxChakraPetch', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+}
+
+[data-forum-font='pixel'] {
+  font-family: 'DSBoxFusionPixel', 'JetBrains Mono', ui-monospace, monospace;
+  letter-spacing: 0.03em;
+}
+
+// =============== 通用工具栏样式控件 ===============
+.forum-style-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+  &[aria-expanded='true'] { background-color: var(--ds-active-bg); }
+}
+
+.forum-style-options {
+  border: 1px solid var(--ds-border-default);
+  border-radius: 6px;
+  background-color: var(--ds-bg-panel-elevated);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-active-glow);
+}
+
+.forum-style-trigger:not(:disabled):hover,
+.forum-style-options button:not(.n-button):hover {
+  background-color: var(--ds-hover-bg);
+  color: var(--ds-text-primary);
+}
+
+.forum-style-trigger:focus-visible,
+.forum-style-options button:not(.n-button):focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: -1px;
+}

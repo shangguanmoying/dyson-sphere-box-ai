@@ -1,0 +1,128 @@
+schemaVersion: 1
+id: station
+parameters:
+  # 每座有远程供需业务的星际塔请求的船用翘曲器库存个数。生成选项开启后生效。
+  warperStock: 500
+# 纯共享工作库：入口参数与工作链选择归standard/dense，此处只复用唯一候选、几何及规则步骤。
+flow:
+  - id: entry
+    call: search
+subflows:
+  search:
+    flow:
+      - id: station-specs
+        call: enumerate
+        with: {family: {$state: mode.station-family}}
+      - id: attempts
+        call: attempts
+  enumerate:
+    inputs:
+      family: {type: string, required: true}
+      standardRowSpans: {type: array, default: []}
+      standardRowPacking: {type: boolean, default: false}
+    flow:
+      - id: station-specs
+        tool: station.enumerate@1
+        with:
+          family: {$input: family}
+          standardRowSpans: {$input: standardRowSpans}
+          standardRowPacking: {$input: standardRowPacking}
+          warperStock: {$param: warperStock}
+  complete-attempt:
+    inputs:
+      index: {type: integer, required: true}
+    flow:
+      - id: solve
+        tool: station.assemble@1
+        with: {index: {$input: index}}
+      - id: finalize-geometry
+        call: geometry/finalize
+      - id: validate
+        call: rules/validate
+  attempts:
+    flow:
+      - id: station-window
+        tool: station.window@1
+      - id: station-attempts
+        candidates:
+          selection: first
+          parallel: 1
+          items: {$state: station.trial-sets}
+          inputs:
+            kind: {type: string, required: true}
+            window: {type: string, required: true}
+          flow:
+            - id: select-layout-set
+              tool: station.select-layout-set@1
+              with: {kind: {$input: kind}, window: {$input: window}}
+            - id: candidate-window
+              switch:
+                value: {$input: window}
+                cases:
+                  finite:
+                    - id: finite-layouts
+                      candidates:
+                        comparator: layout
+                        # 在单纬带尝试截止前，交回已经通过终检的最佳布局。
+                        reserveMs: 1500
+                        timeoutFailure: optimization-deadline
+                        parallel: 10
+                        items: {$state: station.candidates}
+                        inputs:
+                          index: {type: integer, required: true}
+                        flow:
+                          - id: attempt
+                            call: complete-attempt
+                            with: {index: {$input: index}}
+                otherwise:
+                  - id: candidates-in-set
+                    candidates:
+                      comparator: layout
+                      reserveMs: 1500
+                      timeoutFailure: optimization-deadline
+                      parallel: 10
+                      settleMs: 5000
+                      items: {$state: station.candidates}
+                      inputs:
+                        index: {type: integer, required: true}
+                      flow:
+                        - id: attempt
+                          call: complete-attempt
+                          with: {index: {$input: index}}
+            - id: accept-production-cell
+              switch:
+                value: {$input: kind}
+                cases:
+                  general: []
+                otherwise:
+                  - id: check-cell-shape
+                    tool: factory.check-candidate-shape@1
+      - id: prepare-refinement
+        tool: station.prepare-refinement@1
+        # 在已核验的球面窗口内重新紧排，或缩短塔口接线；每种方案独立与已通过终检的基线比较。
+        with: {enabled: true}
+      - id: optional-nearby-ports
+        candidates:
+          # 用塔精修比较器判断新规格是否更优。includeCurrent 保留当前基线，精修未改善时仍有结果。
+          comparator: station-refinement
+          includeCurrent: true
+          # 在父截止前给后续汇合和编码预留的毫秒数。剩余时间越少，可用于精修的时间越短。
+          reserveMs: 1500
+          parallel: 1
+          # 串行精修组的局部时限（毫秒），还受上方预留时间限制。timeoutFailure 给局部超时指定可识别的失败码。
+          timeoutMs: 30000
+          timeoutFailure: optimization-deadline
+          # 每项是完整 specification 对象，由准备步骤产生。主搜索的 index 下标只用于上方的 station.assemble。
+          items: {$state: station.refinement-candidates}
+          inputs:
+            specification: {type: object, required: true}
+          flow:
+            - id: solve-refinement
+              tool: station.assemble-spec@1
+              with: {specification: {$input: specification}}
+            - id: finalize-geometry
+              call: geometry/finalize
+            - id: validate-refinement
+              call: rules/validate
+      - id: select-final
+        tool: factory.select@1

@@ -1,0 +1,40 @@
+build/bin
+node_modules
+frontend/dist
+deploy/*
+!deploy/build.bat
+!deploy/package-release.ps1
+remotion
+.gocache
+.cache
+/build
+build
+!helper/blueprint/build/
+!helper/blueprint/build/**
+/runtime-shots
+.local
+.tmp
+.idea
+
+# 可再生的 Python 与 TypeScript 编译缓存
+__pycache__/
+*.pyc
+*.pyo
+*.tsbuildinfo
+
+# 图标提取过程的临时输出
+/.codex/tmp-exe-icon.png
+.docs
+/docs
+.output
+/output
+
+# 本地大体积 AI 模型与运行时（通过 Release 发布，不提交到 Git）
+/helper/ai/localassets/*
+!/helper/ai/localassets/README.md
+!/helper/ai/localassets/.gitkeep
+
+# 本地调试二进制与剖析文件
+/bigrepro.exe
+*.prof
+*.log

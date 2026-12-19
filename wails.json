@@ -1,0 +1,17 @@
+{
+    "$schema":  "https://wails.io/schemas/config.v2.json",
+    "name":  "DysonSphereBox",
+    "outputfilename":  "DysonSphereBox",
+    "frontend:install":  "npm install",
+    "frontend:build":  "npm run build",
+    "frontend:dev:build":  "node -e 0",
+    "frontend:dev:watcher":  "node tools/dev-watcher.mjs",
+    "frontend:dev:serverUrl":  "auto",
+    "author":  {
+                   "name":  "DarkSKL",
+                   "email":  "18214780622@163.com"
+               },
+    "info":  {
+                 "productVersion":  "1.1.1"
+             }
+}

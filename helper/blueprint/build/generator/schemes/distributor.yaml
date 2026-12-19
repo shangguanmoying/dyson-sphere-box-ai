@@ -1,0 +1,101 @@
+schemaVersion: 1
+id: distributor
+# 纯共享工作库：入口参数与工作链选择归standard/dense，此处只复用唯一候选、几何及规则步骤。
+flow:
+  - id: entry
+    call: search
+subflows:
+  # 保险先完成所有规则和区域验收。原圈仍按原有窗口和时限核实，归约优先交付其成功成品。
+  # 原圈已有同级保险时，状态提供器省略后续邻带全遍历。已授权优先的首项试装仍保留。
+  insured-surface:
+    flow:
+      - id: recovery-and-original
+        candidates:
+          comparator: layout
+          parallel: 1
+          reserveMs: 4500
+          items: {$state: distributor.surface-branches}
+          inputs:
+            recovery: {type: boolean, required: true}
+            compareApproved: {type: boolean, required: true}
+          flow:
+            - id: surface-path
+              switch:
+                value: {$input: recovery}
+                cases:
+                  "true":
+                    - id: recovery
+                      call: recovery-surface
+                  "false":
+                    - id: original
+                      call: common/selected-surface
+                otherwise:
+                  - id: invalid-surface-path
+                    fail: unsupported-surface-alternative
+            - id: validate-regions-before-selection
+              switch:
+                value: {$input: compareApproved}
+                cases:
+                  "true":
+                    - id: check-real-regions
+                      call: common/check-real-regions
+                    - id: validate-regions
+                      tool: distributor.validate-regions@1
+                otherwise: []
+  recovery-surface:
+    flow:
+      - id: bounded-recovery
+        candidates:
+          selection: first
+          parallel: 1
+          timeoutMs: 45000
+          timeoutFailure: GEN_E_SURFACE_CAPACITY
+          items: [{}]
+          flow:
+            - id: strict-specs
+              tool: surface.enumerate@1
+              with: {strategy: strict, expandAdjacent: false, preciseFootprint: false, nativeEdgeFirst: true}
+            - id: strict-windows
+              candidates:
+                selection: first
+                parallel: 1
+                items: {$state: surface.candidates}
+                inputs:
+                  index: {type: integer, required: true}
+                flow:
+                  - id: apply
+                    tool: surface.prepare@1
+                    with: {index: {$input: index}}
+                  - id: layout
+                    call: standard/recovery-layout
+  # 调整配送布局组合请编辑 standard.yaml 或 dense.yaml 中的 distributor 策略表。本文件控制这些组的试算和择优。
+  search:
+    flow:
+      - id: distributor-attempts
+        candidates:
+          # 在通过验证的配送候选间比较布局，包含真实配送设施数、形状和线路代价。
+          comparator: layout
+          # 本组候选的并发上限（1～10 可显式指定），实际计算槽还受 factory.yaml 与请求并发设置限制。
+          parallel: 10
+          # 枚举器提供有依赖关系的主组和备用组。符合失败条件才进入对应备用组。index 是组中候选的下标。
+          groups: {$state: distributor.groups}
+          inputs:
+            index: {type: integer, required: true}
+          flow:
+            - id: solve
+              tool: distributor.assemble@1
+              with: {index: {$input: index}}
+            - id: finalize-geometry
+              call: geometry/finalize
+            - id: validate
+              call: rules/validate
+            - id: require-shape-before-fallback
+              switch:
+                value: {$state: distributor.large-field}
+                cases:
+                  "true":
+                    - id: validate-shape
+                      tool: factory.check-candidate-shape@1
+                otherwise: []
+      - id: select-final
+        tool: factory.select@1

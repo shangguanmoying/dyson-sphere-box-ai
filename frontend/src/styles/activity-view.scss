@@ -1,0 +1,149 @@
+// 宿主工具栏与反馈始终留在可信区域，页面可定义的规则只能作用于画布。
+.activity-view {
+  min-height: 100%;
+  color: var(--ds-text-primary);
+  container: av-shell / inline-size;
+  --wails-draggable: no-drag;
+
+  .av-tools {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px var(--ds-page-padding-x);
+    border-bottom: 1px solid var(--ds-border-subtle);
+    background: var(--ds-bg-shell);
+    font-size: 13px;
+
+    strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32%; }
+    nav { display: flex; overflow-x: auto; min-width: 0; margin-left: auto; gap: 4px; scrollbar-width: thin; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      border-radius: 4px;
+      color: var(--ds-text-secondary);
+      padding: 5px 9px;
+      cursor: pointer;
+      &:hover { color: var(--ds-text-primary); background: var(--ds-hover-bg); }
+      &:focus-visible { outline: 2px solid var(--ds-brand); outline-offset: -2px; }
+    }
+    > button:last-child { margin-left: auto; }
+    nav + button:last-child { margin-left: 0; }
+  }
+
+  .av-message {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 10px var(--ds-page-padding-x);
+    color: var(--ds-text-primary);
+    background: var(--ds-bg-panel-elevated);
+    border-bottom: 2px solid var(--ds-success);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    &.av-warning { border-color: var(--ds-error); }
+    button { margin-left: 14px; text-decoration: underline; }
+  }
+  .av-unavailable {
+    text-align: center;
+    padding: 15vh 20px 24px;
+    h2 { font-size: 18px; font-weight: 700; }
+    p { margin: 10px auto 20px; color: var(--ds-text-secondary); }
+  }
+  .av-frame {
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+    contain: paint;
+    margin: 0 auto;
+    max-width: 1180px;
+    padding: 20px var(--ds-page-padding-x) 50px;
+  }
+  &.is-immersive .av-frame { max-width: none; padding: 0; }
+
+  @container av-shell (max-width: 740px) {
+    .av-tools { gap: 4px; padding-inline: 8px; strong { display: none; } }
+    .av-tools button { padding-inline: 6px; }
+  }
+}
+@keyframes av-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) { .av-spin { animation: av-spin 1s linear infinite; } }
+
+// 默认控件布局保持低优先级。服务端作用域样式决定活动排版和视觉。
+.av-canvas {
+  // 提供通用活动调色变量；组件布局、背景与图像裁切由各自的服务端作用域样式决定。
+  --dsb-act-bg: var(--ds-bg-shell);
+  --dsb-act-surface: var(--ds-bg-panel-elevated);
+  --dsb-act-surface-soft: var(--ds-bg-panel);
+  --dsb-act-border: var(--ds-border-default);
+  --dsb-act-text: var(--ds-text-primary);
+  --dsb-act-text-muted: var(--ds-text-muted);
+  --dsb-act-brand: var(--ds-brand);
+  --dsb-act-brand-ink: var(--ds-brand-contrast-text);
+  --dsb-act-accent: var(--ds-brand);
+  --ac-accent: var(--ds-brand);
+  --ac-input: var(--ds-bg-panel-elevated);
+  --ac-border: var(--ds-border-default);
+  --ac-ink: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+  :where([id]) { scroll-margin-top: 60px; }
+  :where([hidden]) { display: none !important; }
+  :where(img) { max-width: 100%; }
+  :where(div[id]:not([class]):empty) { display: none; }
+  :where(h1,h2,h3) { font-weight: 700; line-height: 1.35; margin-bottom: .55em; }
+  :where(h1) { font-size: 30px; }
+  :where(h2) { font-size: 21px; }
+  :where(h3) { font-size: 17px; }
+  :where(p,li,summary) { font-size: 15px; line-height: 1.8; }
+  :where(section,article) { padding-block: 14px; }
+  :where(summary,button,select) { cursor: pointer; }
+  :where(details) { padding-block: 12px; border-bottom: 1px solid var(--ac-border); }
+  :where(a) { color: inherit; text-decoration: underline; }
+  :where(.ac-control) { margin-block: 8px; min-width: 0; }
+  :where(.ac-notice) { white-space: pre-line; line-height: 1.75; }
+  :where(.ac-control label) { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+  :where(.ac-control label > span:not(.ac-required)) { display: block; margin-bottom: 7px; }
+  :where(.ac-control input,.ac-control textarea,.ac-control select) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 9px 12px;
+    color: var(--ac-ink);
+    background: var(--ac-input);
+    border: 1px solid var(--ac-border);
+    border-radius: 4px;
+    font: 400 14px/1.6 var(--ds-font-ui);
+  }
+  :where(textarea) { resize: vertical; }
+  :where(button) {
+    padding: 8px 16px;
+    border-radius: 4px;
+    background: var(--ac-accent);
+    color: var(--ds-brand-contrast-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  :where(.ac-options,.ac-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  :where(.ac-row > input) { flex: 1 1 160px; }
+  :where(.ac-options button,.ac-add,.ac-remove) {
+    font-weight: 400;
+    background: transparent;
+    border: 1px solid var(--ac-border);
+    color: inherit;
+  }
+  :where(.ac-options button[aria-pressed=true]) {
+    color: var(--ds-brand-contrast-text);
+    background: var(--ac-accent);
+    border-color: var(--ac-accent);
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+  :where(.ac-hint,.ac-count) { font-size: 12px; opacity: .85; margin-right: 8px; }
+  :where(.ac-control input,.ac-control textarea)::placeholder { color: currentColor; opacity: .6; }
+  :where(.ac-error,.ac-required) { color: var(--ds-error); font-size: 13px; font-weight: 600; }
+  :where(button:enabled:hover) { filter: brightness(1.12); }
+  :where(:disabled) { opacity: .6; cursor: not-allowed; }
+  :where(:focus-visible) { outline: 2px solid currentColor; outline-offset: 3px; }
+  :where([aria-invalid=true]) { border-color: var(--ds-error); }
+}
