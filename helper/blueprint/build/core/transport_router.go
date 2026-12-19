@@ -428,7 +428,7 @@ func (b *builder) routeTransportRoutes(ctx context.Context, inputPositions []vec
 	routeCtx, stopRouting := ctx, func() {}
 	routingLimit := time.Duration(0)
 	if machines := generationMachineCount(ctx); largeFactoryWorkload(ctx) && machines > 0 {
-		routingLimit = 60*time.Second + time.Duration(machines)*50*time.Millisecond
+		routingLimit = 60*time.Second + time.Duration(machines)*90*time.Millisecond
 		routeCtx, stopRouting = context.WithTimeout(ctx, routingLimit)
 	}
 	defer stopRouting()

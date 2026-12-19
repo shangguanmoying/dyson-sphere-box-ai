@@ -282,168 +282,315 @@ func (e *executor) searchCandidates(ctx context.Context, n *compiledNode, parent
 	var failures []error
 	stop := false
 	localStopped := false
-	for start := 0; start < len(items) && !stop; start += parallel {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	// 候选数超过并发槽时，带比较器/评分且无提前停止条件的组改用滚动补位：快速失败的候选立刻让出槽位给后续候选，
+	// 慢候选只占自己的槽，不再阻塞整波。结果仍按同一比较器与输入序号稳定择优。
+	rolling := !first && spec.StopWhen == "" && parallel > 1 && len(items) > parallel && (compare != nil || score != nil)
+	execute := func(index int, r *candidateResult) {
+		r.index = index
+		candidatePath := fmt.Sprintf("%s/candidate:%06d", path, index)
+		r.path = candidatePath
+		r.context = groupCtx
+		candidateStarted := time.Now()
+		defer func() {
+			if x := recover(); x != nil {
+				r.err = &ExecutionError{Node: candidatePath, Cause: fmt.Errorf("candidate panic: %v", x), Stack: string(debug.Stack())}
+			}
+			if r.err != nil {
+				if !recoverable(r.err) && !((errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded)) && groupCtx.Err() != nil) {
+					fatalError(r.err)
+				}
+				if x := e.observeCandidate(n, parent, CandidateEvent{Kind: "rejected", Path: candidatePath, Ordinal: index, Context: groupCtx, Failure: r.err}, candidateStarted); x != nil {
+					fatalError(x)
+				}
+			}
+		}()
+		if r.err = groupCtx.Err(); r.err != nil {
+			return
 		}
-		if groupCtx.Err() != nil {
-			localStopped = true
-			break
+		if r.err = e.observeCandidate(n, parent, CandidateEvent{Kind: "started", Path: candidatePath, Ordinal: index, Context: groupCtx}, time.Time{}); r.err != nil {
+			return
 		}
-		end := start + parallel
-		if end > len(items) {
-			end = len(items)
+		r.work, r.err = e.candidateWork(parent, index)
+		if r.err != nil {
+			return
 		}
-		wave := make([]candidateResult, end-start)
-		scheduled = end
+		r.work.scope = candidatePath
+		r.err = e.flow(groupCtx, n.children, r.work, bound[index], candidatePath)
+		if r.err != nil {
+			return
+		}
+		// 工作区与比较快照共同存活；封闭图已经由工作区计量，只有可变克隆和容器新增空间。
+		r.work.instance.mu.Lock()
+		extra, sizeErr := stateCloneSize(r.work.instance.slots)
+		r.work.instance.mu.Unlock()
+		if sizeErr != nil {
+			r.err = sizeErr
+			return
+		}
+		if r.err = e.budget.resize(extra); r.err != nil {
+			return
+		}
+		r.snapshotBytes = extra
+		r.snapshot, r.err = r.work.instance.freezeFor(r.work.region)
+		if r.err != nil {
+			return
+		}
+		if !first && compare == nil {
+			r.score, r.err = score(r.snapshot)
+			if r.err != nil {
+				return
+			}
+			r.score = append([]float64(nil), r.score...)
+			for _, v := range r.score {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					r.err = fmt.Errorf("nonfinite candidate score")
+					return
+				}
+			}
+		}
+		if r.err = e.observeCandidate(n, parent, CandidateEvent{Kind: "succeeded", Path: candidatePath, Ordinal: index, Context: groupCtx, Snapshot: r.snapshot}, candidateStarted); r.err != nil {
+			return
+		}
+		if spec.SettleMs > 0 {
+			settleOnce.Do(func() {
+				settleTimer = time.AfterFunc(time.Duration(spec.SettleMs)*time.Millisecond, func() { cancel(localSettle) })
+			})
+		}
+	}
+	if rolling {
+		// 比较器相等时，波次归约保留输入序号更小的结果；滚动归约沿用同一规则（基线候选优先于同分新候选）。
+		preferRolling := func(a, b *candidateResult) (preferred bool, err error) {
+			defer func() {
+				if p := recover(); p != nil {
+					err = &ExecutionError{Node: a.path, Cause: fmt.Errorf("candidate comparator panic: %v", p), Stack: string(debug.Stack())}
+				}
+			}()
+			if b == nil {
+				return true, nil
+			}
+			if compare != nil {
+				order, cmpErr := compare(a.snapshot, b.snapshot)
+				if cmpErr != nil {
+					return false, cmpErr
+				}
+				if order < 0 {
+					return true, nil
+				}
+				if order == 0 && !b.baseline && (b.index < 0 || a.index < b.index) {
+					return true, nil
+				}
+				return false, nil
+			}
+			if len(a.score) != len(b.score) {
+				return false, fmt.Errorf("inconsistent score dimensions")
+			}
+			for j := range a.score {
+				if a.score[j] < b.score[j] {
+					return true, nil
+				}
+				if a.score[j] > b.score[j] {
+					return false, nil
+				}
+			}
+			return !b.baseline && (b.index < 0 || a.index < b.index), nil
+		}
+		doneCh := make(chan *candidateResult, parallel)
 		var wait sync.WaitGroup
-		for index := start; index < end; index++ {
-			offset := index - start
-			wave[offset].index = index
+		rollFailures := make([]error, len(items))
+		next, running := 0, 0
+		launch := func() {
+			index := next
+			next++
+			scheduled = next
+			r := &candidateResult{index: index}
+			running++
 			wait.Add(1)
-			go func(index, offset int) {
+			go func() {
 				defer wait.Done()
-				r := &wave[offset]
-				candidatePath := fmt.Sprintf("%s/candidate:%06d", path, index)
-				r.path = candidatePath
-				r.context = groupCtx
-				candidateStarted := time.Now()
-				defer func() {
-					if x := recover(); x != nil {
-						r.err = &ExecutionError{Node: candidatePath, Cause: fmt.Errorf("candidate panic: %v", x), Stack: string(debug.Stack())}
-					}
-					if r.err != nil {
-						if !recoverable(r.err) && !((errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded)) && groupCtx.Err() != nil) {
-							fatalError(r.err)
-						}
-						if x := e.observeCandidate(n, parent, CandidateEvent{Kind: "rejected", Path: candidatePath, Ordinal: index, Context: groupCtx, Failure: r.err}, candidateStarted); x != nil {
-							fatalError(x)
-						}
-					}
-				}()
-				if r.err = groupCtx.Err(); r.err != nil {
-					return
+				execute(index, r)
+				doneCh <- r
+			}()
+		}
+		for running < parallel && next < len(items) {
+			launch()
+		}
+		drain := func() {
+			for running > 0 {
+				e.releaseResult(<-doneCh)
+				running--
+			}
+			wait.Wait()
+		}
+		sawSuccess := false
+		var rollErr error
+		for running > 0 && rollErr == nil {
+			r := <-doneCh
+			running--
+			fatalMu.Lock()
+			rollFatal := fatal
+			fatalMu.Unlock()
+			if ctx.Err() != nil {
+				rollFatal = ctx.Err()
+			}
+			if rollFatal != nil {
+				e.releaseResult(r)
+				drain()
+				rollErr = rollFatal
+				break
+			}
+			if r.err != nil {
+				if recoverable(r.err) {
+					rollFailures[r.index] = r.err
 				}
-				if r.err = e.observeCandidate(n, parent, CandidateEvent{Kind: "started", Path: candidatePath, Ordinal: index, Context: groupCtx}, time.Time{}); r.err != nil {
-					return
-				}
-				r.work, r.err = e.candidateWork(parent, index)
-				if r.err != nil {
-					return
-				}
-				r.work.scope = candidatePath
-				r.err = e.flow(groupCtx, n.children, r.work, bound[index], candidatePath)
-				if r.err != nil {
-					return
-				}
-				// 工作区与比较快照共同存活；封闭图已经由工作区计量，只有可变克隆和容器新增空间。
-				r.work.instance.mu.Lock()
-				extra, sizeErr := stateCloneSize(r.work.instance.slots)
-				r.work.instance.mu.Unlock()
-				if sizeErr != nil {
-					r.err = sizeErr
-					return
-				}
-				if r.err = e.budget.resize(extra); r.err != nil {
-					return
-				}
-				r.snapshotBytes = extra
-				r.snapshot, r.err = r.work.instance.freezeFor(r.work.region)
-				if r.err != nil {
-					return
-				}
-				if !first && compare == nil {
-					r.score, r.err = score(r.snapshot)
-					if r.err != nil {
-						return
-					}
-					r.score = append([]float64(nil), r.score...)
-					for _, v := range r.score {
-						if math.IsNaN(v) || math.IsInf(v, 0) {
-							r.err = fmt.Errorf("nonfinite candidate score")
-							return
-						}
+				e.releaseResult(r)
+			} else if groupCtx.Err() != nil && context.Cause(groupCtx) != localDeadline && context.Cause(groupCtx) != localSettle {
+				e.releaseResult(r)
+				drain()
+				rollErr = context.Cause(groupCtx)
+				break
+			} else {
+				sawSuccess = true
+				choose := best == nil
+				if best != nil {
+					var x error
+					choose, x = preferRolling(r, best)
+					if x != nil {
+						e.releaseResult(r)
+						drain()
+						rollErr = x
+						break
 					}
 				}
-				if r.err = e.observeCandidate(n, parent, CandidateEvent{Kind: "succeeded", Path: candidatePath, Ordinal: index, Context: groupCtx, Snapshot: r.snapshot}, candidateStarted); r.err != nil {
-					return
+				if choose {
+					e.releaseResult(best)
+					best = r
+				} else {
+					e.releaseResult(r)
 				}
-				if spec.SettleMs > 0 {
-					settleOnce.Do(func() {
-						settleTimer = time.AfterFunc(time.Duration(spec.SettleMs)*time.Millisecond, func() { cancel(localSettle) })
-					})
-				}
-			}(index, offset)
+			}
+			if !(spec.SettleMs > 0 && sawSuccess) && groupCtx.Err() == nil && next < len(items) {
+				launch()
+			}
+		}
+		if rollErr != nil {
+			return nil, rollErr
 		}
 		wait.Wait()
 		fatalMu.Lock()
-		waveFatal := fatal
+		rollFatal := fatal
 		fatalMu.Unlock()
 		if ctx.Err() != nil {
-			waveFatal = ctx.Err()
+			return nil, ctx.Err()
 		}
-		if waveFatal != nil {
-			for j := range wave {
-				e.releaseResult(&wave[j])
-			}
-			return nil, waveFatal
+		if rollFatal != nil {
+			return nil, rollFatal
 		}
 		if groupCtx.Err() != nil {
 			cause := context.Cause(groupCtx)
 			if cause != localDeadline && cause != localSettle {
-				for j := range wave {
-					e.releaseResult(&wave[j])
-				}
 				return nil, cause
 			}
 			localStopped = true
 		}
-		for j := range wave {
-			r := &wave[j]
-			if r.err != nil {
-				if recoverable(r.err) {
-					failures = append(failures, r.err)
-					if first && len(spec.AdvanceOn) > 0 && !matchesApprovedFailure(r.err, spec.AdvanceOn) {
-						stop = true
-					}
-				}
-				e.releaseResult(r)
-				continue
-			}
-			if stop {
-				e.releaseResult(r)
-				continue
-			}
-			choose := best == nil
-			if best != nil && !first {
-				var x error
-				choose, x = e.preferCandidate(n, r, best)
-				if x != nil {
-					for k := j; k < len(wave); k++ {
-						e.releaseResult(&wave[k])
-					}
-					return nil, x
-				}
-			}
-			if choose {
-				e.releaseResult(best)
-				best = r
-			} else {
-				e.releaseResult(r)
-			}
-			if first {
-				stop = true
+		for _, failure := range rollFailures {
+			if failure != nil {
+				failures = append(failures, failure)
 			}
 		}
-		if stopCondition != nil && best != nil && !best.baseline && !localStopped {
-			stop, err = stopCondition(best.snapshot, reference)
-			if err != nil {
-				return nil, err
+	} else {
+		for start := 0; start < len(items) && !stop; start += parallel {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
 			}
-			satisfied = stop
-		}
-		if localStopped {
-			break
+			if groupCtx.Err() != nil {
+				localStopped = true
+				break
+			}
+			end := start + parallel
+			if end > len(items) {
+				end = len(items)
+			}
+			wave := make([]candidateResult, end-start)
+			scheduled = end
+			var wait sync.WaitGroup
+			for index := start; index < end; index++ {
+				offset := index - start
+				wait.Add(1)
+				go func(index, offset int) {
+					defer wait.Done()
+					execute(index, &wave[offset])
+				}(index, offset)
+			}
+			wait.Wait()
+			fatalMu.Lock()
+			waveFatal := fatal
+			fatalMu.Unlock()
+			if ctx.Err() != nil {
+				waveFatal = ctx.Err()
+			}
+			if waveFatal != nil {
+				for j := range wave {
+					e.releaseResult(&wave[j])
+				}
+				return nil, waveFatal
+			}
+			if groupCtx.Err() != nil {
+				cause := context.Cause(groupCtx)
+				if cause != localDeadline && cause != localSettle {
+					for j := range wave {
+						e.releaseResult(&wave[j])
+					}
+					return nil, cause
+				}
+				localStopped = true
+			}
+			for j := range wave {
+				r := &wave[j]
+				if r.err != nil {
+					if recoverable(r.err) {
+						failures = append(failures, r.err)
+						if first && len(spec.AdvanceOn) > 0 && !matchesApprovedFailure(r.err, spec.AdvanceOn) {
+							stop = true
+						}
+					}
+					e.releaseResult(r)
+					continue
+				}
+				if stop {
+					e.releaseResult(r)
+					continue
+				}
+				choose := best == nil
+				if best != nil && !first {
+					var x error
+					choose, x = e.preferCandidate(n, r, best)
+					if x != nil {
+						for k := j; k < len(wave); k++ {
+							e.releaseResult(&wave[k])
+						}
+						return nil, x
+					}
+				}
+				if choose {
+					e.releaseResult(best)
+					best = r
+				} else {
+					e.releaseResult(r)
+				}
+				if first {
+					stop = true
+				}
+			}
+			if stopCondition != nil && best != nil && !best.baseline && !localStopped {
+				stop, err = stopCondition(best.snapshot, reference)
+				if err != nil {
+					return nil, err
+				}
+				satisfied = stop
+			}
+			if localStopped {
+				break
+			}
 		}
 	}
 	if ctx.Err() != nil {

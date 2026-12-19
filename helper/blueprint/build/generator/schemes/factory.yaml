@@ -37,10 +37,10 @@ parameters:
     largePlanParallel: 10
     # 首档机器数以内的任务总时限（1～86400 秒）。
     baseSeconds: 300
-    # 每档包含的机器台数（正整数）。按当前设置，512 台用基础时限，513 台首次追加预算（大厂如 718 台得 420 秒）。
+    # 每档包含的机器台数（正整数）。按当前设置，512 台用基础时限，513 台首次追加预算（大厂如 718 台得 660 秒）。
     machinesPerBand: 512
     # 每进入下一档追加的秒数（0～86400）。填 0 使用固定时限。
-    extraSecondsPerBand: 120
+    extraSecondsPerBand: 180
     # 累计预算上限（秒），介于 baseSeconds 和 86400 之间。父任务可以更早截止。
     maxSeconds: 1800
 # flow 自上而下执行。tool 是已注册工具的版本化标识，call 调用本库或“库名/子流程名”，with 给当前步骤传参。
